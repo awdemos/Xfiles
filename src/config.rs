@@ -25,6 +25,10 @@ pub struct Config {
     pub circuit: CircuitBreakerConfig,
     #[serde(default)]
     pub tls: TlsConfig,
+    /// Origin allowlist for WebSocket upgrades and CORS. Empty means
+    /// permissive (default); a non-empty list restricts browser origins.
+    #[serde(default)]
+    pub cors_allowed_origins: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -156,8 +160,31 @@ impl Config {
         if let Ok(v) = std::env::var("XFILES_QUANTUM_ENABLED") {
             cfg.quantum.enabled = v.parse::<bool>().unwrap_or(true);
         }
+        if let Ok(origins) = std::env::var("XFILES_CORS_ORIGINS") {
+            cfg.cors_allowed_origins = origins
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+        }
 
         Ok(cfg)
+    }
+
+    /// Fail-closed startup check: an unconfigured hub (no api_key and no
+    /// agent_token) bound to a non-loopback address is fully open, so
+    /// refuse to start instead.
+    pub fn validate_auth(&self) -> anyhow::Result<()> {
+        let configured = self.auth.api_key.is_some() || self.auth.agent_token.is_some();
+        if !configured && !self.hub.bind_addr.ip().is_loopback() {
+            anyhow::bail!(
+                "refusing to start: bind address {} is non-loopback but neither \
+                 api_key nor agent_token is configured; set XFILES_API_KEY or \
+                 XFILES_AGENT_TOKEN (or bind to a loopback address)",
+                self.hub.bind_addr
+            );
+        }
+        Ok(())
     }
 }
 
@@ -177,6 +204,7 @@ impl Default for Config {
             rate_limit: RateLimitConfig::default(),
             circuit: CircuitBreakerConfig::default(),
             tls: TlsConfig::default(),
+            cors_allowed_origins: Vec::new(),
         }
     }
 }
