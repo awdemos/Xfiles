@@ -36,6 +36,32 @@ use tokio::signal;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
+/// Build the CORS layer: permissive when no origin allowlist is
+/// configured, otherwise restricted to the configured origins.
+fn build_cors_layer(allowed_origins: &[String]) -> tower_http::cors::CorsLayer {
+    use axum::http::{HeaderValue, Method};
+    use tower_http::cors::{AllowHeaders, AllowMethods, CorsLayer, ExposeHeaders};
+    if allowed_origins.is_empty() {
+        return CorsLayer::permissive();
+    }
+    let mut layer = CorsLayer::new()
+        .allow_methods(AllowMethods::list([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::DELETE,
+            Method::OPTIONS,
+        ]))
+        .allow_headers(AllowHeaders::any())
+        .expose_headers(ExposeHeaders::any());
+    for origin in allowed_origins {
+        if let Ok(value) = origin.parse::<HeaderValue>() {
+            layer = layer.allow_origin(value);
+        }
+    }
+    layer
+}
+
 /// Shared application state for HTTP handlers.
 #[derive(Debug, Clone)]
 pub struct AppState {
@@ -44,10 +70,15 @@ pub struct AppState {
     pub proxy: Arc<ProxyState>,
     pub transport: Arc<TransportState>,
     pub auth: Arc<crate::auth::AuthConfig>,
+    /// Origin allowlist for WebSocket upgrades (empty = permissive).
+    pub cors_allowed_origins: Vec<String>,
 }
 
 /// Build and run the Xfiles daemon.
 pub async fn run(config: Config) -> anyhow::Result<()> {
+    // Fail-closed: refuse to start an unconfigured hub on a non-loopback
+    // bind address (see Config::validate_auth).
+    config.validate_auth()?;
     // Setup tracing / OpenTelemetry
     let _otel_provider = crate::telemetry::init_telemetry("xfiles");
     // If telemetry init did not set up a subscriber, fall back to default
@@ -190,6 +221,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         proxy: proxy.clone(),
         transport: transport.clone(),
         auth: auth_config.clone(),
+        cors_allowed_origins: config.cors_allowed_origins.clone(),
     };
 
     // Rate limiter
@@ -228,7 +260,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         .route("/ws/:agent_id", get(ws_handler_wrapped))
         .nest("/api/v1", api_router)
         .layer(DefaultBodyLimit::max(10 * 1024 * 1024))
-        .layer(tower_http::cors::CorsLayer::permissive())
+        .layer(build_cors_layer(&config.cors_allowed_origins))
         .layer(tower_http::trace::TraceLayer::new_for_http())
         .layer(tower_http::timeout::TimeoutLayer::new(Duration::from_secs(
             120,
@@ -467,6 +499,18 @@ async fn ws_handler_wrapped(
     State(state): State<AppState>,
     headers: axum::http::HeaderMap,
 ) -> impl IntoResponse {
+    // Origin allowlist: when configured, reject upgrades from browser
+    // origins outside the list. Native clients typically send no Origin.
+    if !state.cors_allowed_origins.is_empty() {
+        if let Some(origin) = headers
+            .get(header::ORIGIN)
+            .and_then(|v| v.to_str().ok())
+        {
+            if !state.cors_allowed_origins.iter().any(|o| o == origin) {
+                return (StatusCode::FORBIDDEN, "origin not allowed").into_response();
+            }
+        }
+    }
     if !crate::auth::check_agent_token(&state.auth, &headers) {
         return (StatusCode::UNAUTHORIZED, "Unauthorized").into_response();
     }
