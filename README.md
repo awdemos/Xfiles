@@ -1,59 +1,82 @@
 # Xfiles
 
-Plan 9-inspired agent communication hub with quantum-mode AI routing.
+Xfiles is a single Rust crate (name `xfiles`, version 0.1.0, MIT) that runs an async hub daemon between your agents and your AI backends. It exposes agents, AI endpoints, and hub state as paths in a virtual filesystem, in the style of Plan 9, and routes messages by content rather than by hardcoded addresses.
 
-Xfiles is a lightweight, async Rust daemon that sits between your agents and AI endpoints. It provides virtual filesystem namespaces, probabilistic endpoint selection, auto-discovery, and message routing — all through a unified HTTP/WebSocket API.
+## What it does
 
-## Plan 9 Primitives
+The hub sits in the middle. Agents connect over HTTP or WebSocket and read and write paths instead of calling service-specific SDKs. AI backends (a local model server, a remote API, anything speaking an OpenAI-compatible interface) are registered as endpoints. The hub decides where a message goes, based on what the message says it is.
 
-[Plan 9](https://en.wikipedia.org/wiki/Plan_9_from_Bell_Labs) was a distributed operating system built on three radical ideas: *everything is a file*, each process gets its own *namespace*, and a central *plumber* routes data between applications based on content rather than hardcoded addresses.
+Two ideas from [Plan 9](https://en.wikipedia.org/wiki/Plan_9_from_Bell_Labs) drive the design: everything is a file, and a central process routes data between applications based on content.
 
-Xfiles adapts these primitives for multi-agent systems:
-
-| Plan 9 Concept | How Xfiles Implements It | Why It Matters for Agents |
+| Plan 9 concept | How Xfiles implements it | Why it matters for agents |
 |----------------|--------------------------|---------------------------|
-| **Everything is a file** | The VFS registry exposes agents, AI endpoints, and system state as paths (`/net/{id}/ctl`, `/ai/ollama`, `/proc/log`). Agents read and write these paths over HTTP just like files. | Agents can discover and interact with any resource through a single, consistent interface. No custom SDKs per service. |
-| **Namespaces** | Every agent receives an isolated view of the hub. Its own control file, inbox, and capabilities live under a per-agent prefix. | Agents operate in their own context but remain addressable by others. Security and isolation are properties of naming, not afterthoughts. |
-| **Plumber** | The plumber routes messages by inspecting content type, headers, and regex patterns rather than fixed URLs. A message tagged `type:llm_request` automatically flows to an AI endpoint; `type:mcp_tool_call` routes to the right tool provider. | Agents do not need to know where services live. They publish messages; the hub decides delivery based on intent. |
-| **Unified addressing** | Agents and services share one namespace. An agent at `/net/alpha` can send a message to `/net/beta` or `/ai/ollama` using the same path syntax. | Location transparency. An agent can address another agent, a model, or a tool with the same addressing scheme, whether local or remote. |
+| Everything is a file | The virtual filesystem (VFS) registry in `src/fs` exposes agents, AI endpoints, and hub state as paths (`/net/{id}/ctl`, `/ai/ollama`, `/proc/log`). Agents read and write those paths over HTTP. | One consistent interface for every resource, so agents do not need a client per service. |
+| Namespaces | Each agent gets an isolated view of the hub: its own control path, inbox, and capability list under a per-agent prefix. | Agents work in their own context but stay addressable by others. Isolation comes from naming. |
+| Plumber | `src/plumber.rs` routes messages by inspecting content type, headers, and regex patterns instead of fixed URLs. A message tagged `type:llm_request` flows to an AI endpoint; `type:mcp_tool_call` goes to a tool provider. | Agents publish messages; the hub decides delivery from intent. |
+| Unified addressing | Agents and services share one namespace, so an agent at `/net/alpha` can address `/net/beta` or `/ai/ollama` with the same path syntax. | Location transparency, whether the target is local or remote. |
 
-In short: Xfiles treats agents as processes in a distributed OS, giving them the Plan 9 superpower of *naming as the primary interface*.
+## A note on "quantum"
+
+The router in `src/quantum` uses quantum vocabulary (amplitudes, entanglement, exploration weighting) as a metaphor for probabilistic bookkeeping. It is randomized selection over weighted state, built on the `rand` and `rand_distr` crates. No quantum hardware, simulators, or quantum libraries are involved.
 
 ## Features
 
-- **Plan 9 VFS** — Every agent gets a namespace (`/net/{id}/ctl`, `/msg/inbox`, capabilities)
-- **Quantum Router** — Probabilistic endpoint selection with amplitude tracking, exploration/exploitation, and entanglement
-- **AI Proxy** — OpenAI-compatible `/v1/chat/completions` with streaming, model aliasing, and transparent forwarding
-- **Auto-Discovery** — Port scanning and Docker label-based discovery of AI services
-- **Plumber Routing** — Content-based message rules with regex and header matching
-- **Circuit Breaker** — Per-endpoint failure detection with automatic recovery
-- **Message Queue** — Reliable agent-to-agent delivery with retry and TTL pruning
-- **MCP Integration** — Model Context Protocol tool registry and routing
-- **Auth & Rate Limiting** — Bearer-token API keys and token-bucket rate limits
-- **OpenTelemetry** — Distributed tracing via OTLP export
-- **TLS / mTLS** — Optional rustls termination and client certificate verification
-- **Persistence** — SQLite storage for messages, quantum state, feedback, and delivery tracking
+- Plan 9 style VFS registry: per-agent namespaces, control paths, inbox paths (`src/fs`)
+- Probabilistic endpoint selection with amplitude tracking and exploration/exploitation weighting (`src/quantum`)
+- OpenAI-compatible chat proxy with streaming, model aliasing, and forwarding (`src/proxy.rs`)
+- Auto-discovery of AI services by port probing and Docker labels (`src/ai/discovery.rs`, `src/ai/probe.rs`, `src/docker.rs`)
+- Content-based plumber routing rules (`src/plumber.rs`)
+- Per-endpoint circuit breaker with automatic recovery (`src/circuit.rs`)
+- Message queue with retry and time-to-live (TTL) pruning (`src/queue.rs`)
+- Model Context Protocol (MCP) tool registry and routing (`src/mcp.rs`)
+- Bearer token auth and token-bucket rate limiting (`src/auth.rs`, `src/ratelimit.rs`)
+- OpenTelemetry tracing with OTLP (OpenTelemetry Protocol) export (`src/telemetry.rs`)
+- Optional TLS and mutual TLS (mTLS) via rustls (`src/tls.rs`)
+- SQLite persistence for messages, router state, feedback, and delivery tracking (`src/store.rs`, `migrations/`)
+- gRPC-style msgpack RPC entry point (`src/grpc.rs`)
 
-## Quick Start
+## Prerequisites
+
+- A Rust toolchain that supports Cargo edition 2021.
+- SQLite for storage. The crate uses the bundled `sqlx` SQLite driver, so no separate database server is required.
+- Docker, only if you want label-based endpoint discovery or the container paths in `Dockerfile` and `docker-compose.yml`.
+
+## Quick start
+
+Build:
 
 ```bash
-# Build
 cargo build --release
+```
 
-# Copy example config
+Copy the example config and edit it:
+
+```bash
 cp xfiles.toml.example xfiles.toml
+```
 
-# Run the daemon
+`xfiles.toml.example` is the reference for the config keys.
+
+Run the daemon:
+
+```bash
 XFILES_API_KEY=secret cargo run -- serve
+```
 
-# Check health
+Then check it from the CLI:
+
+```bash
 xfiles health
-
-# List agents
 xfiles agents --api-key secret
-
-# List endpoints
 xfiles endpoints --api-key secret
+```
+
+The subcommands and flags are defined in `src/main.rs`; `--help` is the accurate list.
+
+Run the test suite (13 integration test files under `tests/`):
+
+```bash
+cargo test
 ```
 
 ## Architecture
@@ -77,7 +100,7 @@ xfiles endpoints --api-key secret
 
 ## Configuration
 
-See `xfiles.toml.example` for all options. Key sections:
+Configuration is read from a TOML file and from the environment. See `xfiles.toml.example` for the full set of options and `src/config.rs` for how values are resolved. Key sections:
 
 ```toml
 [hub]
@@ -107,18 +130,7 @@ url = "http://localhost:11434"
 endpoint_type = "inference"
 ```
 
-## WebSocket Protocol
-
-Agents connect to `/ws/{agent_id}` and speak JSON:
-
-```json
-{"op": "hello", "manifest": {"agent_id": "my-bot", "hostname": "box1", "capabilities": []}}
-{"op": "heartbeat"}
-{"op": "message", "id": "...", "conversation_id": "...", "path": "/ai", "type": "llm_request", "data": {"prompt": "hi"}}
-{"op": "ack", "message_id": "..."}
-```
-
-## Environment Variables
+## Environment variables
 
 | Variable | Description |
 |----------|-------------|
@@ -127,7 +139,9 @@ Agents connect to `/ws/{agent_id}` and speak JSON:
 | `XFILES_AGENT_TOKEN` | Bearer token for WebSocket connections |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | OpenTelemetry collector endpoint (e.g. `http://localhost:4317`) |
 
-## API Endpoints
+## HTTP API
+
+`openapi.yaml` is the authoritative description of the HTTP routes. The main ones:
 
 | Method | Path | Description |
 |--------|------|-------------|
@@ -148,15 +162,47 @@ Agents connect to `/ws/{agent_id}` and speak JSON:
 | GET | `/conversations/:id/messages` | Messages in a conversation |
 | POST | `/grpc` | gRPC-style msgpack RPC |
 
-## Docker Discovery
+## WebSocket protocol
 
-Label containers to auto-register:
+Agents connect to `/ws/{agent_id}` and speak JSON:
+
+```json
+{"op": "hello", "manifest": {"agent_id": "my-bot", "hostname": "box1", "capabilities": []}}
+{"op": "heartbeat"}
+{"op": "message", "id": "...", "conversation_id": "...", "path": "/ai", "type": "llm_request", "data": {"prompt": "hi"}}
+{"op": "ack", "message_id": "..."}
+```
+
+`examples/ws_client.rs` is a runnable reference client. The message shapes are defined in `src/net/protocol.rs`.
+
+## Docker discovery
+
+Label containers to auto-register them as endpoints:
 
 ```yaml
 labels:
   ai.xfiles.service: "ollama"
   ai.xfiles.type: "inference"
   ai.xfiles.port: "11434"
+```
+
+`Dockerfile` and `docker-compose.yml` build and run the hub as a container. `migrations/` holds the SQL schema (`001_init.sql`, `002_delivery_tracking.sql`, `003_events.sql`) and is applied through the `migrate` feature of `sqlx`.
+
+`integrations/` contains a sample multi-service platform setup: its own compose file, per-service config files, a check script, and its own README. Start with [integrations/README.md](integrations/README.md).
+
+## Repository layout
+
+```
+src/            hub daemon, VFS, routing, proxy, discovery, telemetry
+src/quantum/    probabilistic router state and selection
+src/fs/         virtual filesystem registry and vnodes
+src/net/        transport and wire protocol
+tests/          integration tests
+examples/       ws_client reference WebSocket client
+migrations/     SQL schema
+integrations/   sample platform deployment
+openapi.yaml    HTTP API description
+xfiles.toml.example   example configuration
 ```
 
 ## License
