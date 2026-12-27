@@ -1,5 +1,12 @@
 # Xfiles
 
+<!-- product-intro-video -->
+<a href="https://github.com/awdemos/Xfiles/releases/download/intro-video/awdemos-Xfiles-intro.mp4"><img src="https://github.com/awdemos/Xfiles/releases/download/intro-video/awdemos-Xfiles-preview.gif" alt="Xfiles intro video preview (click for full video with sound)" width="100%"></a>
+
+<p align="center"><a href="https://github.com/awdemos/Xfiles/releases/download/intro-video/awdemos-Xfiles-intro.mp4">Watch or download the intro video with sound (MP4)</a> | <a href="https://github.com/awdemos/Xfiles/releases/download/intro-video/awdemos-Xfiles-poster.jpg">Poster image</a></p>
+<!-- /product-intro-video -->
+
+
 Xfiles is a single Rust crate (name `xfiles`, version 0.1.0, MIT) that runs an async hub daemon between your agents and your AI backends. It exposes agents, AI endpoints, and hub state as paths in a virtual filesystem, in the style of Plan 9, and routes messages by content rather than by hardcoded addresses.
 
 ## What it does
