@@ -1,5 +1,7 @@
 # Xfiles
 
+[![Sponsor on GitHub](https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/awdemos)
+
 Xfiles is a single Rust crate (name `xfiles`, version 0.1.0, MIT) that runs an async hub daemon between your agents and your AI backends. It exposes agents, AI endpoints, and hub state as paths in a virtual filesystem, in the style of Plan 9, and routes messages by content rather than by hardcoded addresses.
 
 ## What it does
